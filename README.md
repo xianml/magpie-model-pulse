@@ -41,19 +41,21 @@
 
 > 若刚发布尚未出现在 Discover 缓存中（官方目录每 30 分钟自动同步一次），可直接使用下方方式二即时安装。
 
-### 方式二：通过 GitHub 地址即时安装
+### 方式二：通过 npm 或 GitHub 地址即时安装
 
-在终端执行：
+在终端执行（推荐 npm）：
+
+```sh
+magpie plugin add magpie-model-pulse
+```
+
+或直接从 GitHub 仓库安装：
 
 ```sh
 magpie plugin add github:xianml/magpie-model-pulse
 ```
 
-或在 Magpie 应用 **插件 → 安装自定义插件** 中直接填入：
-
-```text
-github:xianml/magpie-model-pulse
-```
+也可在 Magpie 应用 **插件 → 安装自定义插件** 中直接填入 `magpie-model-pulse` 或 `github:xianml/magpie-model-pulse`。
 
 ---
 
