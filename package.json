@@ -1,0 +1,101 @@
+{
+  "name": "magpie-model-pulse",
+  "version": "0.1.0",
+  "description": "ModelPulse: production-grade LLM intelligence drift monitor (Pelican SVG + 5-bottleneck VLM/code judge, adaptive baseline alerts) and tiered Achilles Tokens anti-spoofing detector for Magpie.",
+  "author": "xianml",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xianml/magpie-model-pulse.git"
+  },
+  "homepage": "https://github.com/xianml/magpie-model-pulse#readme",
+  "bugs": {
+    "url": "https://github.com/xianml/magpie-model-pulse/issues"
+  },
+  "engines": {
+    "bun": ">=1.4.2",
+    "magpie": ">=0.1.6059"
+  },
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "magpie-page",
+    "llm",
+    "benchmark",
+    "degradation",
+    "achilles-tokens",
+    "anti-spoofing",
+    "monitoring"
+  ],
+  "files": [
+    "index.mjs",
+    "dist",
+    "page",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev:server": "bun --watch src/server/main.ts",
+    "dev:web": "vite",
+    "build": "bun scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests/",
+    "check": "bun run typecheck && bun run test && bun run build",
+    "prepublishOnly": "bun run check"
+  },
+  "magpie": {
+    "name": "ModelPulse",
+    "summary": {
+      "en": "Production LLM intelligence drift monitor (Pelican SVG + 5-bottleneck VLM/code judge, adaptive baseline % alerts) & tiered Achilles Tokens anti-spoofing inside Magpie. Local 127.0.0.1 SQLite service.",
+      "zh": "生产级模型智力监控（鹈鹕动画 + 五大认知瓶颈裁判、自适应基线跌幅预警）与分级 Achilles Tokens 防套壳验真。本机 127.0.0.1 SQLite 服务，检测会消耗所选供应商额度。"
+    },
+    "page": {
+      "title": "ModelPulse",
+      "titles": {
+        "en": "ModelPulse",
+        "zh": "模型脉搏",
+        "zh-TW": "模型脈搏"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "keepAlive": true,
+      "service": {
+        "port": 3498,
+        "option": "port"
+      }
+    },
+    "actions": [
+      {
+        "id": "model-pulse",
+        "menu": "provider",
+        "title": "Check with ModelPulse",
+        "titles": {
+          "zh": "模型脉搏体检",
+          "zh-TW": "模型脈搏體檢"
+        }
+      }
+    ],
+    "permissions": [],
+    "options": {
+      "port": 3498,
+      "gatewayKeyName": ""
+    },
+    "icon": "https://raw.githubusercontent.com/xianml/magpie-model-pulse/main/page/icon.svg"
+  },
+  "icon": "page/icon.svg",
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

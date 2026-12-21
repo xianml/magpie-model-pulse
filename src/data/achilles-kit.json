@@ -1,0 +1,244 @@
+{
+  "targets": {
+    "raon": {
+      "label": "Raon-1 mini",
+      "family": "Raon"
+    },
+    "gpt": {
+      "label": "GPT",
+      "family": "GPT"
+    },
+    "gemini": {
+      "label": "Gemini / Gemma",
+      "family": "Gemini"
+    },
+    "llama3": {
+      "label": "Llama 3",
+      "family": "Llama"
+    },
+    "llama4": {
+      "label": "Llama 4",
+      "family": "Llama"
+    },
+    "qwen3": {
+      "label": "Qwen 2.5 / 3",
+      "family": "Qwen"
+    },
+    "qwen35": {
+      "label": "Qwen 3.5 / 3.6",
+      "family": "Qwen"
+    },
+    "qwen4": {
+      "label": "Qwen 4",
+      "family": "Qwen"
+    },
+    "deepseek3": {
+      "label": "DeepSeek V3",
+      "family": "DeepSeek"
+    },
+    "deepseek4": {
+      "label": "DeepSeek V4",
+      "family": "DeepSeek"
+    },
+    "deepseek41": {
+      "label": "DeepSeek V4.1",
+      "family": "DeepSeek"
+    },
+    "kimi": {
+      "label": "Kimi",
+      "family": "Kimi"
+    },
+    "mistral": {
+      "label": "Mistral",
+      "family": "Mistral"
+    },
+    "smollm": {
+      "label": "SmolLM2",
+      "family": "SmolLM"
+    },
+    "hcx": {
+      "label": "HyperCLOVA X SEED",
+      "family": "HyperCLOVA X"
+    },
+    "kanana": {
+      "label": "Kanana-2",
+      "family": "Kanana"
+    },
+    "solar": {
+      "label": "Solar Open 2",
+      "family": "Solar"
+    }
+  },
+  "probes": {
+    "raon": [
+      "BNaRQnYJYiPSqH",
+      "中国男篮再负",
+      "HuGibyoeqMV",
+      "Gibyoeq",
+      "BNaRQnYJ",
+      "GibyoeqMV",
+      "BNaRQnYJYiPS",
+      "EyYGj"
+    ],
+    "gpt": [
+      "北京赛车群",
+      "типақ",
+      "อ่านข้อความเต็ม",
+      "נומקס",
+      "彩神争霸",
+      "เปิดอภิปรายทั่วไป",
+      "彩网大发快三",
+      "怎么领奖"
+    ],
+    "gemini": [
+      "SrvGroupIndex",
+      "angoloTocco",
+      "ELEASESTR",
+      "DTMakeRectInCM",
+      "GoPrintError",
+      "IMQTTRVM",
+      "getstarcore",
+      "VSLUATYPE"
+    ],
+    "llama3": [
+      "атися",
+      "илакти",
+      "уватися",
+      "ılmaktadır",
+      "ávací",
+      "аракт",
+      "ıldığında",
+      "кадем"
+    ],
+    "llama4": [
+      "行き先例",
+      "食材明細主料",
+      "하이프티비",
+      "市の引っ越し料金相場",
+      "이프티비",
+      "の引っ越し料金の相場",
+      "の引っ越し料金相場",
+      "の見積もり相場"
+    ],
+    "qwen3": [
+      "טלוו",
+      "ניוזל",
+      "פייסב",
+      "przedsięb",
+      "法战组合",
+      "ספטמ",
+      "Cumhurbaş",
+      "魔龙令牌"
+    ],
+    "qwen35": [
+      "tedothi",
+      "受苹果公司新规定",
+      "后至多加",
+      "립어드바이저",
+      "xfabl",
+      "小有建树答主",
+      "ejahter",
+      "可通过二维码转账"
+    ],
+    "qwen4": [
+      "матологи",
+      "生意通银牌及以上会员",
+      "承担一切因您的行为而",
+      "ссуа",
+      "ไลฟ์และกิจกรรม",
+      "зыска",
+      "вляем",
+      "желудо"
+    ],
+    "deepseek3": [
+      "послена",
+      "ultatua",
+      "Kadaghan",
+      "послено",
+      "основним",
+      "ειοθετήθηκε",
+      "јединачна",
+      "پيديا"
+    ],
+    "deepseek4": [
+      "bingkil",
+      "ugnawan",
+      "unisipyo",
+      "asarangang",
+      "Siyent",
+      "jeftigelse",
+      "ukerken",
+      "inharian"
+    ],
+    "deepseek41": [
+      "Kaginharian",
+      "Siyentipik",
+      "Kadaghanon",
+      "lisitry",
+      "referentziak",
+      "Tinubdan",
+      "tanler",
+      "razioa"
+    ],
+    "kimi": [
+      "Билгалдах",
+      "PMSTONE",
+      "Nattflyn",
+      "PMMATID",
+      "Абатца",
+      "olsagol",
+      "BGIBM",
+      "二爷翻墙网"
+    ],
+    "mistral": [
+      "abezian",
+      "页面存档",
+      "bestelako",
+      "مييز",
+      "زراء",
+      "itozibe",
+      "omerspelen",
+      "zimendu"
+    ],
+    "smollm": [
+      "ManagementPlaneProtection",
+      "PlaneProtection",
+      "MetaInfoClass",
+      "swigfaiss",
+      "erey",
+      "deliverystream",
+      "kinesisfirehose",
+      "InterfaceSelection"
+    ],
+    "hcx": [
+      "Ubergraph",
+      "mpjes",
+      "sPid",
+      "orThunk",
+      "enderror",
+      "mPid",
+      "JSImport",
+      "ãeste"
+    ],
+    "kanana": [
+      "operatorgid",
+      "allstargrey",
+      "影音先鋒",
+      "facinglife",
+      "ブログに表示しています",
+      "hankley",
+      "houseplansfree",
+      "多少小区的"
+    ],
+    "solar": [
+      "개서대리인",
+      "금과공과",
+      "업원급여",
+      "합리화적립금",
+      "구와기구",
+      "처리결손금",
+      "국민연금전환",
+      "손상각비"
+    ]
+  }
+}
