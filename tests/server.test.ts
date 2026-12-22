@@ -1,9 +1,11 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestLoopbackHandover, startModelPulseServer, type ServiceIdentity } from "../src/server/server.ts";
-import type { MagpieGateway } from "../src/server/gateway.ts";
+import { createMagpieGateway, type MagpieGateway } from "../src/server/gateway.ts";
 
 describe("ModelPulse HTTP server security & API", () => {
   test("serves desktop WKWebView-safe CSP, enforces session token & Host check", async () => {
@@ -199,6 +201,78 @@ describe("ModelPulse HTTP server security & API", () => {
       await new Promise((r) => setTimeout(r, 80));
     } finally {
       await srv.close();
+    }
+  });
+
+  test("gateway avoids unknown reasoning field for Google/Gemma and auto-falls back on HTTP 400", async () => {
+    const receivedBodies: Array<Record<string, unknown>> = [];
+    const mockUpstream = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        receivedBodies.push(body);
+        if ("reasoning" in body) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: { message: 'Invalid JSON payload received. Unknown name "reasoning": Cannot find field.' },
+            }),
+          );
+          return;
+        }
+        if (body.model === "strict/no-reasoning" && "reasoning_effort" in body) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: { message: "Unsupported parameter: reasoning_effort" },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ message: { content: "DTMakeRectInCM" }, finish_reason: "stop" }] }));
+      });
+    });
+
+    await new Promise<void>((r) => mockUpstream.listen(0, "127.0.0.1", () => r()));
+    const port = (mockUpstream.address() as AddressInfo).port;
+    const gw = createMagpieGateway({ gatewayUrl: `http://127.0.0.1:${port}` });
+
+    try {
+      // 1. Google Gemma defaults straight to reasoning_effort:"none" (never sends unknown "reasoning")
+      const r1 = await gw.chatCompletion({
+        model: "google/models/gemma-4-31b-it",
+        messages: [{ role: "user", content: "hi" }],
+        reasoningEffort: "none",
+      });
+      expect(r1.text).toBe("DTMakeRectInCM");
+      expect(receivedBodies.length).toBe(1);
+      expect(receivedBodies[0].reasoning).toBeUndefined();
+      expect(receivedBodies[0].reasoning_effort).toBe("none");
+
+      // 2. Arbitrary strict upstream rejecting both reasoning and reasoning_effort auto-falls back to omit & caches
+      const r2 = await gw.chatCompletion({
+        model: "strict/no-reasoning",
+        messages: [{ role: "user", content: "hi" }],
+        reasoningEffort: "none",
+      });
+      expect(r2.text).toBe("DTMakeRectInCM");
+      // 1st call nested (400) -> 2nd effort (400) -> 3rd omit (200)
+      expect(receivedBodies.length).toBe(4);
+      expect(receivedBodies[3].reasoning).toBeUndefined();
+      expect(receivedBodies[3].reasoning_effort).toBeUndefined();
+
+      // 3. Subsequent call uses cached "omit" directly on first try
+      const r3 = await gw.chatCompletion({
+        model: "strict/no-reasoning",
+        messages: [{ role: "user", content: "hi again" }],
+        reasoningEffort: "none",
+      });
+      expect(r3.text).toBe("DTMakeRectInCM");
+      expect(receivedBodies.length).toBe(5);
+    } finally {
+      await new Promise<void>((r) => mockUpstream.close(() => r()));
     }
   });
 });

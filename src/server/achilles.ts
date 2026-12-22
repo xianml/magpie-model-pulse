@@ -293,7 +293,7 @@ export async function runAchillesCheck(params: {
             reasoningEffort:
               params.reasoningEffort && params.reasoningEffort !== "default" ? params.reasoningEffort : undefined,
             stream: false,
-            timeoutMs: 25_000,
+            timeoutMs: 60_000,
             signal: params.signal,
           });
           if (res.actualRoute && !actualRoute) actualRoute = res.actualRoute;
@@ -346,7 +346,7 @@ export async function runAchillesCheck(params: {
           if (
             (totalSuccesses === 0 && consecutiveErrors >= 3) ||
             consecutiveErrors >= 6 ||
-            /sign-in has expired|unauthorized|forbidden|401|403|404/i.test(msg)
+            /sign-in has expired|unauthorized|forbidden|401|403|404|overloaded: not asked again/i.test(msg)
           ) {
             abortedByCircuitBreaker = true;
             break;

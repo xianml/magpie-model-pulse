@@ -593,7 +593,7 @@ import { randomBytes } from "crypto";
 import { readFile } from "fs/promises";
 import { homedir } from "os";
 import { join } from "path";
-var PULSE_USER_AGENT = "magpie-model-pulse/0.1.0";
+var PULSE_USER_AGENT = "magpie-model-pulse/0.1.1";
 function resolveConfigDir(env = process.env) {
   if (env.MAGPIE_CONFIG_DIR)
     return env.MAGPIE_CONFIG_DIR;
@@ -837,10 +837,25 @@ function parseSseOrJsonCompletion(raw) {
   }
   return { text, finishReason };
 }
+function defaultReasoningStyle(model, effort) {
+  if (effort !== "none")
+    return "effort";
+  if (/^(google|gemini|vertex|gemini-cli|code-assist)\//i.test(model) || /\bgemma\b|\bgemini\b/i.test(model)) {
+    return "effort";
+  }
+  return "nested";
+}
+function isUnsupportedReasoningParamError(status, body) {
+  if (status !== 400 && status !== 422)
+    return false;
+  const lower = body.toLowerCase();
+  return lower.includes("reasoning") && (lower.includes("unknown name") || lower.includes("cannot find field") || lower.includes("unrecognized") || lower.includes("unsupported") || lower.includes("invalid_argument") || lower.includes("invalid argument") || lower.includes("extra inputs") || lower.includes("additional properties") || lower.includes("unexpected field"));
+}
 function createMagpieGateway(opts) {
   const env = opts?.env ?? process.env;
   const configDir = opts?.configDir ?? resolveConfigDir(env);
   const gatewayKeyName = opts?.gatewayKeyName ?? env.MAGPIE_GATEWAY_KEY_NAME ?? "";
+  const reasoningStyleCache = new Map;
   async function resolveGatewayBase() {
     if (opts?.gatewayUrl)
       return opts.gatewayUrl.replace(/\/+$/, "");
@@ -936,30 +951,41 @@ function createMagpieGateway(opts) {
       };
       if (key)
         headers.authorization = `Bearer ${key}`;
-      const payload = {
-        model: params.model,
-        messages: params.messages,
-        stream: Boolean(params.stream)
-      };
-      if (typeof params.temperature === "number")
-        payload.temperature = params.temperature;
-      if (typeof params.maxTokens === "number")
-        payload.max_tokens = params.maxTokens;
-      if (params.reasoningEffort === "none") {
-        payload.reasoning = { effort: "none" };
-      } else if (params.reasoningEffort) {
-        payload.reasoning_effort = params.reasoningEffort;
+      let style = params.reasoningEffort ? reasoningStyleCache.get(params.model) ?? defaultReasoningStyle(params.model, params.reasoningEffort) : null;
+      let res;
+      for (let attempt = 0;attempt < 3; attempt++) {
+        const payload = {
+          model: params.model,
+          messages: params.messages,
+          stream: Boolean(params.stream)
+        };
+        if (typeof params.temperature === "number")
+          payload.temperature = params.temperature;
+        if (typeof params.maxTokens === "number")
+          payload.max_tokens = params.maxTokens;
+        if (params.reasoningEffort && style === "nested") {
+          payload.reasoning = { effort: params.reasoningEffort };
+        } else if (params.reasoningEffort && style === "effort") {
+          payload.reasoning_effort = params.reasoningEffort;
+        }
+        res = await loopbackRequest(`${base}/v1/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+          timeoutMs: params.timeoutMs ?? 180000,
+          maxReasoningChars: params.maxReasoningChars,
+          signal: params.signal,
+          stream: Boolean(params.stream),
+          onProgress: params.onProgress
+        });
+        if (params.reasoningEffort && style && style !== "omit" && isUnsupportedReasoningParamError(res.status, res.body)) {
+          const nextStyle = style === "nested" ? "effort" : "omit";
+          reasoningStyleCache.set(params.model, nextStyle);
+          style = nextStyle;
+          continue;
+        }
+        break;
       }
-      const res = await loopbackRequest(`${base}/v1/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
-        timeoutMs: params.timeoutMs ?? 180000,
-        maxReasoningChars: params.maxReasoningChars,
-        signal: params.signal,
-        stream: Boolean(params.stream),
-        onProgress: params.onProgress
-      });
       const routeParts = [
         res.headers["x-magpie-provider"],
         res.headers["x-magpie-model"],
@@ -1875,7 +1901,7 @@ async function runAchillesCheck(params) {
             maxTokens: 512,
             reasoningEffort: params.reasoningEffort && params.reasoningEffort !== "default" ? params.reasoningEffort : undefined,
             stream: false,
-            timeoutMs: 25000,
+            timeoutMs: 60000,
             signal: params.signal
           });
           if (res.actualRoute && !actualRoute)
@@ -1921,7 +1947,7 @@ async function runAchillesCheck(params) {
             failed: false,
             error: msg.slice(0, 140)
           });
-          if (totalSuccesses === 0 && consecutiveErrors >= 3 || consecutiveErrors >= 6 || /sign-in has expired|unauthorized|forbidden|401|403|404/i.test(msg)) {
+          if (totalSuccesses === 0 && consecutiveErrors >= 3 || consecutiveErrors >= 6 || /sign-in has expired|unauthorized|forbidden|401|403|404|overloaded: not asked again/i.test(msg)) {
             abortedByCircuitBreaker = true;
             break;
           }

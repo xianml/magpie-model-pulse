@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CatalogModel, ChannelClass } from "../shared/types.ts";
 
-export const PULSE_USER_AGENT = "magpie-model-pulse/0.1.0";
+export const PULSE_USER_AGENT = "magpie-model-pulse/0.1.1";
 
 export interface GatewayMessagePart {
   type: "text" | "image_url";
@@ -322,6 +322,35 @@ function parseSseOrJsonCompletion(raw: string): { text: string; finishReason: st
   return { text, finishReason };
 }
 
+type ReasoningParamStyle = "nested" | "effort" | "omit";
+
+function defaultReasoningStyle(model: string, effort: "none" | "low" | "medium" | "high"): ReasoningParamStyle {
+  if (effort !== "none") return "effort";
+  // Google Gemini / Gemma REST upstreams strictly reject unknown top-level "reasoning" field
+  // (HTTP 400: Unknown name "reasoning": Cannot find field), while accepting reasoning_effort.
+  if (/^(google|gemini|vertex|gemini-cli|code-assist)\//i.test(model) || /\bgemma\b|\bgemini\b/i.test(model)) {
+    return "effort";
+  }
+  return "nested";
+}
+
+function isUnsupportedReasoningParamError(status: number, body: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const lower = body.toLowerCase();
+  return (
+    lower.includes("reasoning") &&
+    (lower.includes("unknown name") ||
+      lower.includes("cannot find field") ||
+      lower.includes("unrecognized") ||
+      lower.includes("unsupported") ||
+      lower.includes("invalid_argument") ||
+      lower.includes("invalid argument") ||
+      lower.includes("extra inputs") ||
+      lower.includes("additional properties") ||
+      lower.includes("unexpected field"))
+  );
+}
+
 export function createMagpieGateway(opts?: {
   configDir?: string;
   gatewayUrl?: string;
@@ -331,6 +360,7 @@ export function createMagpieGateway(opts?: {
   const env = opts?.env ?? process.env;
   const configDir = opts?.configDir ?? resolveConfigDir(env);
   const gatewayKeyName = opts?.gatewayKeyName ?? env.MAGPIE_GATEWAY_KEY_NAME ?? "";
+  const reasoningStyleCache = new Map<string, ReasoningParamStyle>();
 
   async function resolveGatewayBase(): Promise<string> {
     if (opts?.gatewayUrl) return opts.gatewayUrl.replace(/\/+$/, "");
@@ -435,31 +465,46 @@ export function createMagpieGateway(opts?: {
       };
       if (key) headers.authorization = `Bearer ${key}`;
 
-      const payload: Record<string, unknown> = {
-        model: params.model,
-        messages: params.messages,
-        stream: Boolean(params.stream),
-      };
-      if (typeof params.temperature === "number") payload.temperature = params.temperature;
-      if (typeof params.maxTokens === "number") payload.max_tokens = params.maxTokens;
-      if (params.reasoningEffort === "none") {
-        // Use the nested reasoning object spelling so gateways like MagPie/WorkBuddy
-        // do not clamp top-level reasoning_effort:"none" back up to "low".
-        payload.reasoning = { effort: "none" };
-      } else if (params.reasoningEffort) {
-        payload.reasoning_effort = params.reasoningEffort;
-      }
+      let style: ReasoningParamStyle | null = params.reasoningEffort
+        ? (reasoningStyleCache.get(params.model) ?? defaultReasoningStyle(params.model, params.reasoningEffort))
+        : null;
 
-      const res = await loopbackRequest(`${base}/v1/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
-        timeoutMs: params.timeoutMs ?? 180_000,
-        maxReasoningChars: params.maxReasoningChars,
-        signal: params.signal,
-        stream: Boolean(params.stream),
-        onProgress: params.onProgress,
-      });
+      let res!: { status: number; headers: http.IncomingHttpHeaders; body: string; timedOut?: boolean };
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const payload: Record<string, unknown> = {
+          model: params.model,
+          messages: params.messages,
+          stream: Boolean(params.stream),
+        };
+        if (typeof params.temperature === "number") payload.temperature = params.temperature;
+        if (typeof params.maxTokens === "number") payload.max_tokens = params.maxTokens;
+        if (params.reasoningEffort && style === "nested") {
+          // Use the nested reasoning object spelling so gateways like MagPie/WorkBuddy
+          // do not clamp top-level reasoning_effort:"none" back up to "low".
+          payload.reasoning = { effort: params.reasoningEffort };
+        } else if (params.reasoningEffort && style === "effort") {
+          payload.reasoning_effort = params.reasoningEffort;
+        }
+
+        res = await loopbackRequest(`${base}/v1/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+          timeoutMs: params.timeoutMs ?? 180_000,
+          maxReasoningChars: params.maxReasoningChars,
+          signal: params.signal,
+          stream: Boolean(params.stream),
+          onProgress: params.onProgress,
+        });
+
+        if (params.reasoningEffort && style && style !== "omit" && isUnsupportedReasoningParamError(res.status, res.body)) {
+          const nextStyle: ReasoningParamStyle = style === "nested" ? "effort" : "omit";
+          reasoningStyleCache.set(params.model, nextStyle);
+          style = nextStyle;
+          continue;
+        }
+        break;
+      }
 
       const routeParts = [
         res.headers["x-magpie-provider"],
