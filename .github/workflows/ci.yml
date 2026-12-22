@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck, test, and build
+        run: bun run check
+
+      - name: Verify Magpie plugin manifest contract
+        run: |
+          bun -e '
+            import fs from "node:fs";
+            const pj = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const checks = {
+              pkgNameOk: /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/.test(pj.name),
+              ownNameBytes: Buffer.byteLength(pj.magpie?.name ?? ""),
+              summaryEnBytes: Buffer.byteLength(pj.magpie?.summary?.en ?? ""),
+              summaryZhBytes: Buffer.byteLength(pj.magpie?.summary?.zh ?? ""),
+              iconIsHttps: String(pj.magpie?.icon ?? "").startsWith("https://"),
+              hasMagpiePageKeyword: Array.isArray(pj.keywords) && pj.keywords.includes("magpie-page"),
+              zeroRuntimeDeps: !pj.dependencies || Object.keys(pj.dependencies).length === 0,
+              entryExists: fs.existsSync(pj.main),
+              distPluginExists: fs.existsSync("dist/plugin.mjs"),
+              distUiExists: fs.existsSync("dist/ui/index.html"),
+              pageHtmlExists: fs.existsSync(pj.magpie?.page?.file ?? ""),
+              pageIconExists: fs.existsSync(pj.magpie?.page?.icon ?? ""),
+            };
+            console.log(JSON.stringify(checks, null, 2));
+            if (
+              !checks.pkgNameOk ||
+              checks.ownNameBytes === 0 || checks.ownNameBytes > 80 ||
+              checks.summaryEnBytes === 0 || checks.summaryEnBytes > 300 ||
+              checks.summaryZhBytes === 0 || checks.summaryZhBytes > 300 ||
+              !checks.iconIsHttps ||
+              !checks.hasMagpiePageKeyword ||
+              !checks.zeroRuntimeDeps ||
+              !checks.entryExists ||
+              !checks.distPluginExists ||
+              !checks.distUiExists ||
+              !checks.pageHtmlExists ||
+              !checks.pageIconExists
+            ) {
+              process.exit(1);
+            }
+          '
