@@ -45,8 +45,7 @@ export class PulseEngine {
 
   private catalogCache: { at: number; map: Map<string, CatalogModel> } | null = null;
 
-  private pelicanTimer: ReturnType<typeof setTimeout> | null = null;
-  private achillesTimer: ReturnType<typeof setTimeout> | null = null;
+  private scheduleHeartbeat: ReturnType<typeof setInterval> | null = null;
   private nextPelicanRunAt: number | null = null;
   private nextAchillesRunAt: number | null = null;
   private stopped = false;
@@ -101,56 +100,125 @@ export class PulseEngine {
     };
   }
 
-  reschedule() {
-    if (this.pelicanTimer) {
-      clearTimeout(this.pelicanTimer);
-      this.pelicanTimer = null;
+  reschedule(now = Date.now()) {
+    if (this.scheduleHeartbeat) {
+      clearInterval(this.scheduleHeartbeat);
+      this.scheduleHeartbeat = null;
     }
-    if (this.achillesTimer) {
-      clearTimeout(this.achillesTimer);
-      this.achillesTimer = null;
+    if (this.stopped) {
+      this.nextPelicanRunAt = null;
+      this.nextAchillesRunAt = null;
+      return;
     }
-    this.nextPelicanRunAt = null;
-    this.nextAchillesRunAt = null;
-    if (this.stopped) return;
 
     const settings = this.store.getSettings();
-    if (settings.pelicanSchedule.enabled) {
-      const ms = Math.max(60, settings.pelicanSchedule.intervalMinutes) * 60_000;
-      this.nextPelicanRunAt = Date.now() + ms;
-      this.pelicanTimer = setTimeout(() => {
-        this.pelicanTimer = null;
-        this.nextPelicanRunAt = null;
-        const targets = this.store
-          .listMonitoredModels()
-          .filter((m) => m.enabled && !this.taskStates.has(m.modelId))
-          .map((m) => m.modelId);
-        if (targets.length) {
-          try {
-            this.startJob({ kind: "pelican", modelIds: targets, source: "scheduled" });
-          } catch {}
-        }
-        this.reschedule();
-      }, ms);
+    const prev = this.store.getScheduleState();
+    const latest = this.store.getLatestRunTimestamps();
+    const catchupGraceMs = 15_000;
+
+    const computeNext = (
+      enabled: boolean,
+      rawIntervalMinutes: number,
+      prevNext: number | null,
+      prevInterval: number | null,
+      lastScheduledAt: number | null,
+      latestRunAt: number | null,
+    ): { next: number | null; interval: number | null } => {
+      if (!enabled) return { next: null, interval: null };
+      const interval = Math.max(60, rawIntervalMinutes);
+      const intervalMs = interval * 60_000;
+      if (prevNext !== null && prevInterval === interval) {
+        // Preserve persisted schedule across plugin reloads, unrelated settings saves, and Mac sleep.
+        return { next: prevNext <= now ? now + catchupGraceMs : prevNext, interval };
+      }
+      const anchor = lastScheduledAt ?? latestRunAt;
+      if (anchor !== null) {
+        const candidate = anchor + intervalMs;
+        return { next: candidate <= now ? now + catchupGraceMs : candidate, interval };
+      }
+      return { next: now + intervalMs, interval };
+    };
+
+    const pel = computeNext(
+      settings.pelicanSchedule.enabled,
+      settings.pelicanSchedule.intervalMinutes,
+      prev.nextPelicanRunAt,
+      prev.pelicanIntervalMinutes,
+      prev.lastPelicanScheduledAt,
+      latest.latestPelicanAt,
+    );
+    const ach = computeNext(
+      settings.achillesSchedule.enabled,
+      settings.achillesSchedule.intervalMinutes,
+      prev.nextAchillesRunAt,
+      prev.achillesIntervalMinutes,
+      prev.lastAchillesScheduledAt,
+      latest.latestAchillesAt,
+    );
+
+    this.nextPelicanRunAt = pel.next;
+    this.nextAchillesRunAt = ach.next;
+    this.store.saveScheduleState({
+      pelicanIntervalMinutes: pel.interval,
+      nextPelicanRunAt: pel.next,
+      lastPelicanScheduledAt: prev.lastPelicanScheduledAt,
+      achillesIntervalMinutes: ach.interval,
+      nextAchillesRunAt: ach.next,
+      lastAchillesScheduledAt: prev.lastAchillesScheduledAt,
+    });
+
+    if (this.nextPelicanRunAt !== null || this.nextAchillesRunAt !== null) {
+      // Wall-clock heartbeat (15s) survives macOS sleep/wake where single long setTimeout drifts.
+      this.scheduleHeartbeat = setInterval(() => this.tickSchedule(), 15_000);
+    }
+  }
+
+  tickSchedule(now = Date.now()) {
+    if (this.stopped) return;
+    const settings = this.store.getSettings();
+    const state = this.store.getScheduleState();
+    let dirty = false;
+
+    if (settings.pelicanSchedule.enabled && this.nextPelicanRunAt !== null && now >= this.nextPelicanRunAt) {
+      const interval = Math.max(60, settings.pelicanSchedule.intervalMinutes);
+      this.nextPelicanRunAt = now + interval * 60_000;
+      state.pelicanIntervalMinutes = interval;
+      state.lastPelicanScheduledAt = now;
+      state.nextPelicanRunAt = this.nextPelicanRunAt;
+      dirty = true;
+
+      const targets = this.store
+        .listMonitoredModels()
+        .filter((m) => m.enabled && !this.taskStates.has(m.modelId))
+        .map((m) => m.modelId);
+      if (targets.length) {
+        try {
+          this.startJob({ kind: "pelican", modelIds: targets, source: "scheduled" });
+        } catch {}
+      }
     }
 
-    if (settings.achillesSchedule.enabled) {
-      const ms = Math.max(60, settings.achillesSchedule.intervalMinutes) * 60_000;
-      this.nextAchillesRunAt = Date.now() + ms;
-      this.achillesTimer = setTimeout(() => {
-        this.achillesTimer = null;
-        this.nextAchillesRunAt = null;
-        const targets = this.store
-          .listMonitoredModels()
-          .filter((m) => m.enabled && !this.taskStates.has(m.modelId))
-          .map((m) => m.modelId);
-        if (targets.length) {
-          try {
-            this.startJob({ kind: "achilles", modelIds: targets, source: "scheduled", achillesMode: "fast" });
-          } catch {}
-        }
-        this.reschedule();
-      }, ms);
+    if (settings.achillesSchedule.enabled && this.nextAchillesRunAt !== null && now >= this.nextAchillesRunAt) {
+      const interval = Math.max(60, settings.achillesSchedule.intervalMinutes);
+      this.nextAchillesRunAt = now + interval * 60_000;
+      state.achillesIntervalMinutes = interval;
+      state.lastAchillesScheduledAt = now;
+      state.nextAchillesRunAt = this.nextAchillesRunAt;
+      dirty = true;
+
+      const targets = this.store
+        .listMonitoredModels()
+        .filter((m) => m.enabled && !this.taskStates.has(m.modelId))
+        .map((m) => m.modelId);
+      if (targets.length) {
+        try {
+          this.startJob({ kind: "achilles", modelIds: targets, source: "scheduled", achillesMode: "fast" });
+        } catch {}
+      }
+    }
+
+    if (dirty) {
+      this.store.saveScheduleState(state);
     }
   }
 

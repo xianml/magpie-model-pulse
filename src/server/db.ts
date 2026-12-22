@@ -265,6 +265,77 @@ export class PulseStore {
     return clean;
   }
 
+  getScheduleState(): {
+    pelicanIntervalMinutes: number | null;
+    nextPelicanRunAt: number | null;
+    lastPelicanScheduledAt: number | null;
+    achillesIntervalMinutes: number | null;
+    nextAchillesRunAt: number | null;
+    lastAchillesScheduledAt: number | null;
+  } {
+    const empty = {
+      pelicanIntervalMinutes: null,
+      nextPelicanRunAt: null,
+      lastPelicanScheduledAt: null,
+      achillesIntervalMinutes: null,
+      nextAchillesRunAt: null,
+      lastAchillesScheduledAt: null,
+    };
+    const row = this.db.query("SELECT value FROM settings WHERE key = 'schedule_state'").get() as { value: string } | null;
+    if (!row) return empty;
+    const parsed = safeJsonParse<Partial<typeof empty>>(row.value, {});
+    return {
+      pelicanIntervalMinutes:
+        typeof parsed.pelicanIntervalMinutes === "number" ? parsed.pelicanIntervalMinutes : null,
+      nextPelicanRunAt: typeof parsed.nextPelicanRunAt === "number" ? parsed.nextPelicanRunAt : null,
+      lastPelicanScheduledAt:
+        typeof parsed.lastPelicanScheduledAt === "number" ? parsed.lastPelicanScheduledAt : null,
+      achillesIntervalMinutes:
+        typeof parsed.achillesIntervalMinutes === "number" ? parsed.achillesIntervalMinutes : null,
+      nextAchillesRunAt: typeof parsed.nextAchillesRunAt === "number" ? parsed.nextAchillesRunAt : null,
+      lastAchillesScheduledAt:
+        typeof parsed.lastAchillesScheduledAt === "number" ? parsed.lastAchillesScheduledAt : null,
+    };
+  }
+
+  saveScheduleState(state: {
+    pelicanIntervalMinutes: number | null;
+    nextPelicanRunAt: number | null;
+    lastPelicanScheduledAt: number | null;
+    achillesIntervalMinutes: number | null;
+    nextAchillesRunAt: number | null;
+    lastAchillesScheduledAt: number | null;
+  }): void {
+    this.db
+      .query(
+        "INSERT INTO settings(key, value) VALUES('schedule_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(JSON.stringify(state));
+  }
+
+  getLatestRunTimestamps(): { latestPelicanAt: number | null; latestAchillesAt: number | null } {
+    const pel = this.db
+      .query(
+        `SELECT MAX(p.created_at) AS ts
+         FROM pelican_runs p
+         INNER JOIN monitored_models m ON m.model_id = p.model_id AND m.enabled = 1
+         WHERE p.source != 'lab'`,
+      )
+      .get() as { ts: number | null } | null;
+    const ach = this.db
+      .query(
+        `SELECT MAX(a.created_at) AS ts
+         FROM achilles_runs a
+         INNER JOIN monitored_models m ON m.model_id = a.model_id AND m.enabled = 1
+         WHERE a.source != 'lab'`,
+      )
+      .get() as { ts: number | null } | null;
+    return {
+      latestPelicanAt: pel?.ts ?? null,
+      latestAchillesAt: ach?.ts ?? null,
+    };
+  }
+
   listMonitoredModels(): MonitoredModel[] {
     const rows = this.db
       .query(

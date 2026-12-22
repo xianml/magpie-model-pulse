@@ -237,6 +237,45 @@ class PulseStore {
     this.enforceArtworkStorageBudget(clean.maxArtworkStorageMb);
     return clean;
   }
+  getScheduleState() {
+    const empty = {
+      pelicanIntervalMinutes: null,
+      nextPelicanRunAt: null,
+      lastPelicanScheduledAt: null,
+      achillesIntervalMinutes: null,
+      nextAchillesRunAt: null,
+      lastAchillesScheduledAt: null
+    };
+    const row = this.db.query("SELECT value FROM settings WHERE key = 'schedule_state'").get();
+    if (!row)
+      return empty;
+    const parsed = safeJsonParse(row.value, {});
+    return {
+      pelicanIntervalMinutes: typeof parsed.pelicanIntervalMinutes === "number" ? parsed.pelicanIntervalMinutes : null,
+      nextPelicanRunAt: typeof parsed.nextPelicanRunAt === "number" ? parsed.nextPelicanRunAt : null,
+      lastPelicanScheduledAt: typeof parsed.lastPelicanScheduledAt === "number" ? parsed.lastPelicanScheduledAt : null,
+      achillesIntervalMinutes: typeof parsed.achillesIntervalMinutes === "number" ? parsed.achillesIntervalMinutes : null,
+      nextAchillesRunAt: typeof parsed.nextAchillesRunAt === "number" ? parsed.nextAchillesRunAt : null,
+      lastAchillesScheduledAt: typeof parsed.lastAchillesScheduledAt === "number" ? parsed.lastAchillesScheduledAt : null
+    };
+  }
+  saveScheduleState(state) {
+    this.db.query("INSERT INTO settings(key, value) VALUES('schedule_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(state));
+  }
+  getLatestRunTimestamps() {
+    const pel = this.db.query(`SELECT MAX(p.created_at) AS ts
+         FROM pelican_runs p
+         INNER JOIN monitored_models m ON m.model_id = p.model_id AND m.enabled = 1
+         WHERE p.source != 'lab'`).get();
+    const ach = this.db.query(`SELECT MAX(a.created_at) AS ts
+         FROM achilles_runs a
+         INNER JOIN monitored_models m ON m.model_id = a.model_id AND m.enabled = 1
+         WHERE a.source != 'lab'`).get();
+    return {
+      latestPelicanAt: pel?.ts ?? null,
+      latestAchillesAt: ach?.ts ?? null
+    };
+  }
   listMonitoredModels() {
     const rows = this.db.query("SELECT model_id, display_name, provider, channel_class, claimed_family, custom_min_score, enabled, created_at FROM monitored_models ORDER BY created_at ASC").all();
     return rows.map((r) => ({
@@ -593,7 +632,7 @@ import { randomBytes } from "crypto";
 import { readFile } from "fs/promises";
 import { homedir } from "os";
 import { join } from "path";
-var PULSE_USER_AGENT = "magpie-model-pulse/0.1.1";
+var PULSE_USER_AGENT = "magpie-model-pulse/0.1.2";
 function resolveConfigDir(env = process.env) {
   if (env.MAGPIE_CONFIG_DIR)
     return env.MAGPIE_CONFIG_DIR;
@@ -2410,8 +2449,7 @@ class PulseEngine {
   batchCompleted = 0;
   lastError = null;
   catalogCache = null;
-  pelicanTimer = null;
-  achillesTimer = null;
+  scheduleHeartbeat = null;
   nextPelicanRunAt = null;
   nextAchillesRunAt = null;
   stopped = false;
@@ -2453,49 +2491,87 @@ class PulseEngine {
       nextAchillesRunAt: this.nextAchillesRunAt
     };
   }
-  reschedule() {
-    if (this.pelicanTimer) {
-      clearTimeout(this.pelicanTimer);
-      this.pelicanTimer = null;
+  reschedule(now = Date.now()) {
+    if (this.scheduleHeartbeat) {
+      clearInterval(this.scheduleHeartbeat);
+      this.scheduleHeartbeat = null;
     }
-    if (this.achillesTimer) {
-      clearTimeout(this.achillesTimer);
-      this.achillesTimer = null;
+    if (this.stopped) {
+      this.nextPelicanRunAt = null;
+      this.nextAchillesRunAt = null;
+      return;
     }
-    this.nextPelicanRunAt = null;
-    this.nextAchillesRunAt = null;
+    const settings = this.store.getSettings();
+    const prev = this.store.getScheduleState();
+    const latest = this.store.getLatestRunTimestamps();
+    const catchupGraceMs = 15000;
+    const computeNext = (enabled, rawIntervalMinutes, prevNext, prevInterval, lastScheduledAt, latestRunAt) => {
+      if (!enabled)
+        return { next: null, interval: null };
+      const interval = Math.max(60, rawIntervalMinutes);
+      const intervalMs = interval * 60000;
+      if (prevNext !== null && prevInterval === interval) {
+        return { next: prevNext <= now ? now + catchupGraceMs : prevNext, interval };
+      }
+      const anchor = lastScheduledAt ?? latestRunAt;
+      if (anchor !== null) {
+        const candidate = anchor + intervalMs;
+        return { next: candidate <= now ? now + catchupGraceMs : candidate, interval };
+      }
+      return { next: now + intervalMs, interval };
+    };
+    const pel = computeNext(settings.pelicanSchedule.enabled, settings.pelicanSchedule.intervalMinutes, prev.nextPelicanRunAt, prev.pelicanIntervalMinutes, prev.lastPelicanScheduledAt, latest.latestPelicanAt);
+    const ach = computeNext(settings.achillesSchedule.enabled, settings.achillesSchedule.intervalMinutes, prev.nextAchillesRunAt, prev.achillesIntervalMinutes, prev.lastAchillesScheduledAt, latest.latestAchillesAt);
+    this.nextPelicanRunAt = pel.next;
+    this.nextAchillesRunAt = ach.next;
+    this.store.saveScheduleState({
+      pelicanIntervalMinutes: pel.interval,
+      nextPelicanRunAt: pel.next,
+      lastPelicanScheduledAt: prev.lastPelicanScheduledAt,
+      achillesIntervalMinutes: ach.interval,
+      nextAchillesRunAt: ach.next,
+      lastAchillesScheduledAt: prev.lastAchillesScheduledAt
+    });
+    if (this.nextPelicanRunAt !== null || this.nextAchillesRunAt !== null) {
+      this.scheduleHeartbeat = setInterval(() => this.tickSchedule(), 15000);
+    }
+  }
+  tickSchedule(now = Date.now()) {
     if (this.stopped)
       return;
     const settings = this.store.getSettings();
-    if (settings.pelicanSchedule.enabled) {
-      const ms = Math.max(60, settings.pelicanSchedule.intervalMinutes) * 60000;
-      this.nextPelicanRunAt = Date.now() + ms;
-      this.pelicanTimer = setTimeout(() => {
-        this.pelicanTimer = null;
-        this.nextPelicanRunAt = null;
-        const targets = this.store.listMonitoredModels().filter((m) => m.enabled && !this.taskStates.has(m.modelId)).map((m) => m.modelId);
-        if (targets.length) {
-          try {
-            this.startJob({ kind: "pelican", modelIds: targets, source: "scheduled" });
-          } catch {}
-        }
-        this.reschedule();
-      }, ms);
+    const state = this.store.getScheduleState();
+    let dirty = false;
+    if (settings.pelicanSchedule.enabled && this.nextPelicanRunAt !== null && now >= this.nextPelicanRunAt) {
+      const interval = Math.max(60, settings.pelicanSchedule.intervalMinutes);
+      this.nextPelicanRunAt = now + interval * 60000;
+      state.pelicanIntervalMinutes = interval;
+      state.lastPelicanScheduledAt = now;
+      state.nextPelicanRunAt = this.nextPelicanRunAt;
+      dirty = true;
+      const targets = this.store.listMonitoredModels().filter((m) => m.enabled && !this.taskStates.has(m.modelId)).map((m) => m.modelId);
+      if (targets.length) {
+        try {
+          this.startJob({ kind: "pelican", modelIds: targets, source: "scheduled" });
+        } catch {}
+      }
     }
-    if (settings.achillesSchedule.enabled) {
-      const ms = Math.max(60, settings.achillesSchedule.intervalMinutes) * 60000;
-      this.nextAchillesRunAt = Date.now() + ms;
-      this.achillesTimer = setTimeout(() => {
-        this.achillesTimer = null;
-        this.nextAchillesRunAt = null;
-        const targets = this.store.listMonitoredModels().filter((m) => m.enabled && !this.taskStates.has(m.modelId)).map((m) => m.modelId);
-        if (targets.length) {
-          try {
-            this.startJob({ kind: "achilles", modelIds: targets, source: "scheduled", achillesMode: "fast" });
-          } catch {}
-        }
-        this.reschedule();
-      }, ms);
+    if (settings.achillesSchedule.enabled && this.nextAchillesRunAt !== null && now >= this.nextAchillesRunAt) {
+      const interval = Math.max(60, settings.achillesSchedule.intervalMinutes);
+      this.nextAchillesRunAt = now + interval * 60000;
+      state.achillesIntervalMinutes = interval;
+      state.lastAchillesScheduledAt = now;
+      state.nextAchillesRunAt = this.nextAchillesRunAt;
+      dirty = true;
+      const targets = this.store.listMonitoredModels().filter((m) => m.enabled && !this.taskStates.has(m.modelId)).map((m) => m.modelId);
+      if (targets.length) {
+        try {
+          this.startJob({ kind: "achilles", modelIds: targets, source: "scheduled", achillesMode: "fast" });
+        } catch {}
+      }
+    }
+    if (dirty) {
+      this.store.saveScheduleState(state);
     }
   }
   cancel(modelId) {

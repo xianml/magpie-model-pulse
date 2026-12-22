@@ -1,6 +1,6 @@
 {
   "name": "magpie-model-pulse",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "ModelPulse: production-grade LLM intelligence drift monitor (Pelican SVG + 5-bottleneck VLM/code judge, adaptive baseline alerts) and tiered Achilles Tokens anti-spoofing detector for Magpie.",
   "author": "xianml",
   "type": "module",

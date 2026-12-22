@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CatalogModel, ChannelClass } from "../shared/types.ts";
 
-export const PULSE_USER_AGENT = "magpie-model-pulse/0.1.1";
+export const PULSE_USER_AGENT = "magpie-model-pulse/0.1.2";
 
 export interface GatewayMessagePart {
   type: "text" | "image_url";

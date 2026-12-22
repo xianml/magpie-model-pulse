@@ -4,8 +4,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { requestLoopbackHandover, startModelPulseServer, type ServiceIdentity } from "../src/server/server.ts";
+import { PulseStore } from "../src/server/db.ts";
 import { createMagpieGateway, type MagpieGateway } from "../src/server/gateway.ts";
+import { PulseEngine } from "../src/server/scheduler.ts";
+import { requestLoopbackHandover, startModelPulseServer, type ServiceIdentity } from "../src/server/server.ts";
 
 describe("ModelPulse HTTP server security & API", () => {
   test("serves desktop WKWebView-safe CSP, enforces session token & Host check", async () => {
@@ -274,5 +276,90 @@ describe("ModelPulse HTTP server security & API", () => {
     } finally {
       await new Promise<void>((r) => mockUpstream.close(() => r()));
     }
+  });
+
+  test("scheduler persists nextRunAt across reloads/settings saves and catches up overdue runs on wall-clock tick", async () => {
+    const store = new PulseStore(":memory:");
+    const triggered: string[] = [];
+    const mockGateway: MagpieGateway = {
+      listModels: async () => [],
+      chatCompletion: async ({ model }) => {
+        triggered.push(model);
+        return {
+          text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><circle cx="60" cy="80" r="20"/><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s"/></svg>',
+          actualRoute: model,
+          finishReason: "stop",
+          latencyMs: 5,
+        };
+      },
+    };
+    const noopRenderer = {
+      detect: () => null,
+      renderCollage: async () => null,
+    };
+
+    const now = Date.now();
+    store.upsertMonitoredModel({
+      modelId: "mock/model-x",
+      displayName: "Model X",
+      provider: "mock",
+      channelClass: "official_api",
+      claimedFamily: null,
+      enabled: true,
+      createdAt: now - 10 * 3_600_000,
+    });
+    // Record a run 1 hour ago
+    store.insertPelicanRun({
+      id: "pel_prev",
+      modelId: "mock/model-x",
+      source: "manual",
+      status: "completed",
+      totalScore: 80,
+      subScores: { staticGate: 10, spatial: 16, alignment: 16, geometry: 16, kinematics: 22 },
+      judgeMode: "code",
+      judgeModel: "mock/judge",
+      rubricVersion: "bottlenecks-v2-strict",
+      benchmarkId: "pelican-svg-v1",
+      summary: "ok",
+      defects: [],
+      latencyMs: 10,
+      outputLength: 200,
+      actualRoute: null,
+      error: null,
+      createdAt: now - 3_600_000,
+    });
+
+    // Enable 3h schedule -> should anchor to lastRun + 3h (now + 2h), NOT now + 3h
+    const settings = store.getSettings();
+    store.saveSettings({
+      ...settings,
+      pelicanSchedule: { enabled: true, intervalMinutes: 180 },
+    });
+
+    const engine1 = new PulseEngine({ store, gateway: mockGateway, renderer: noopRenderer, configDir: "/tmp" });
+    const firstNext = engine1.getNextRuns().nextPelicanRunAt!;
+    expect(Math.abs(firstNext - (now + 2 * 3_600_000))).toBeLessThan(5_000);
+
+    // Saving an unrelated setting + rescheduling must NOT reset nextPelicanRunAt
+    store.saveSettings({
+      ...store.getSettings(),
+      alerts: { ...store.getSettings().alerts, dropPercentThreshold: 20 },
+    });
+    engine1.reschedule();
+    expect(engine1.getNextRuns().nextPelicanRunAt).toBe(firstNext);
+    await engine1.stop();
+
+    // Restarting a fresh PulseEngine (simulating plugin reload) must preserve nextPelicanRunAt
+    const engine2 = new PulseEngine({ store, gateway: mockGateway, renderer: noopRenderer, configDir: "/tmp" });
+    expect(engine2.getNextRuns().nextPelicanRunAt).toBe(firstNext);
+
+    // Simulating wall-clock waking up past nextPelicanRunAt fires the scheduled run immediately
+    engine2.tickSchedule(firstNext + 1_000);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(triggered).toEqual(["mock/model-x"]);
+    expect(engine2.getNextRuns().nextPelicanRunAt).toBeGreaterThan(firstNext + 170 * 60_000);
+
+    await engine2.stop();
+    store.close();
   });
 });
